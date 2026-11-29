@@ -396,11 +396,41 @@
       (d ? '<span class="tag due">Due ' + esc(fmtDue(d).text) + '</span>' : '') +
       (it.waiting ? '<span class="tag">On ' + esc(it.waiting === 'You' ? 'me' : it.waiting) + '</span>' : '') +
       (!u ? '<p class="vnext">No link saved for this one yet. "Have Claude do this" starts it for you.</p>' : '');
+    if (isTaxTask(it)) acts.unshift('<button type="button" class="btn block primary" id="vaPull">📥 Pull client documents from email</button>');
     $('vaLinks').innerHTML = acts.join('');
     $('vaClaude').textContent = 'Have Claude do this';
     $('vaEdit').hidden = false;
     state.vOpen = null; state.tOpen = it; $('vsheet').hidden = false;
   }
+  /* ---------- client document intake (Tax Platform add-on) ---------- */
+  function isTaxTask(it) { return /tax client/i.test(it.category || '') || /^tax\b/i.test(it.project || ''); }
+  function intakeKey(ask) {
+    var k = read('wt_intake_key');
+    if (!k || ask) { k = (window.prompt('Enter the document intake key (from the "Client Document Intake is on" email):') || '').trim(); if (k) store('wt_intake_key', k); }
+    return k;
+  }
+  function pullDocs(it, retry) {
+    if (!CFG.TAX_URL) { toast('Tax Platform address missing in config.js'); return; }
+    var key = intakeKey(!!retry); if (!key) return;
+    var who = it.project || it.task || '';
+    $('vaLinks').innerHTML = '<p class="vnext">Pulling documents for ' + esc(who) + '… this can take a minute or two.</p>';
+    fetch(CFG.TAX_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'intakePull', key: key, client: who }) })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res.ok && /intake key|Not signed in/i.test(res.error || '') && !retry) { store('wt_intake_key', null); return pullDocs(it, true); }
+        var txt = res.ok ? (res.text || 'Done.') : ('Could not pull documents: ' + (res.error || 'unknown problem'));
+        $('vaLinks').innerHTML = '<pre class="vnext" style="white-space:pre-wrap;font:inherit">' + esc(txt) + '</pre>' +
+          (res.ok && res.result && res.result.workbook ? '<a class="btn block" href="' + esc(res.result.workbook) + '" target="_blank" rel="noopener">Open the bank workbook</a>' : '') +
+          (res.ok && res.result && res.result.more ? '<button type="button" class="btn block primary" id="vaPull">Continue pulling</button>' : '');
+        if (res.ok) toast('Documents pulled for ' + (res.result && res.result.client || who));
+      })
+      .catch(function (err) { $('vaLinks').innerHTML = '<p class="vnext">Could not reach the Tax Platform: ' + esc(err.message) + '</p>'; });
+  }
+  $('vaLinks').addEventListener('click', function (ev) {
+    var b = ev.target.closest('#vaPull'); if (!b || !state.tOpen) return;
+    ev.preventDefault(); pullDocs(state.tOpen);
+  });
   $('vaEdit').addEventListener('click', function () { var it = state.tOpen; $('vsheet').hidden = true; if (it) openEditor(it); });
   $('vaClaude').addEventListener('click', function () {
     var v = state.vOpen, it = state.tOpen;
