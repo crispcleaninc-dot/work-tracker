@@ -176,6 +176,7 @@
   }
 
   function render() {
+    if (state.tab === 'meetings') { $('filters').hidden = true; $('vfilters').hidden = true; $('addBtn').hidden = true; renderMeetings(); return; }
     var vmode = state.tab === 'videos';
     $('filters').hidden = vmode; $('vfilters').hidden = !vmode; $('addBtn').hidden = vmode;
     if (vmode) { renderVideos(); return; }
@@ -396,6 +397,7 @@
       (d ? '<span class="tag due">Due ' + esc(fmtDue(d).text) + '</span>' : '') +
       (it.waiting ? '<span class="tag">On ' + esc(it.waiting === 'You' ? 'me' : it.waiting) + '</span>' : '') +
       (!u ? '<p class="vnext">No link saved for this one yet. "Have Claude do this" starts it for you.</p>' : '');
+    acts.push('<button type="button" class="btn block" id="vaMeet">&#128197; Schedule a meeting</button>');
     if (isTaxTask(it)) acts.unshift('<button type="button" class="btn block primary" id="vaPull">📥 Pull client documents from email</button>');
     $('vaLinks').innerHTML = acts.join('');
     $('vaClaude').textContent = 'Have Claude do this';
@@ -428,6 +430,7 @@
       .catch(function (err) { $('vaLinks').innerHTML = '<p class="vnext">Could not reach the Tax Platform: ' + esc(err.message) + '</p>'; });
   }
   $('vaLinks').addEventListener('click', function (ev) {
+    if (ev.target.closest('#vaMeet') && state.tOpen) { ev.preventDefault(); $('vsheet').hidden = true; openMeetForm({ client: state.tOpen.project || '', title: '' }); return; }
     var b = ev.target.closest('#vaPull'); if (!b || !state.tOpen) return;
     ev.preventDefault(); pullDocs(state.tOpen);
   });
@@ -563,6 +566,7 @@
     Array.prototype.forEach.call($('tabs').children, function (x) { x.classList.toggle('on', x === b); });
     render(); window.scrollTo(0, 0);
     if (state.tab === 'videos') loadVideos();
+    if (state.tab === 'meetings') loadMeetings();
   });
   $('filters').addEventListener('click', function (ev) {
     var b = ev.target.closest('button'); if (!b) return;
@@ -604,6 +608,122 @@
     alert(/iphone|ipad/i.test(navigator.userAgent)
       ? 'In Safari: tap the Share button, then "Add to Home Screen".'
       : 'In Chrome: tap the ⋮ menu, then "Add to Home screen" or "Install app".');
+  });
+
+  /* ---------- meetings (schedule a client meeting in one tap) ----------
+     The relay keeps meetings in a "Meetings" tab of the sheet, sends the
+     branded invite, and adds a MEETING row due that day. Teams uses the
+     client's saved Teams link; Google Meet links are created automatically. */
+  state.meet = { list: [], clients: [], at: 0 };
+  try { var mc = JSON.parse(read('wt_meet') || 'null'); if (mc) state.meet = mc; } catch (e) {}
+  function loadMeetings(force) {
+    if (!force && Date.now() - state.meet.at < 60000) { render(); return Promise.resolve(); }
+    return call({ action: 'meetings' }).then(function (res) {
+      state.meet = { list: res.meetings || [], clients: res.clients || [], at: Date.now() };
+      store('wt_meet', JSON.stringify(state.meet));
+      if (state.tab === 'meetings') render();
+    }, function (err) { if (state.tab === 'meetings') { toast('Meetings: ' + err.message); render(); } });
+  }
+  function mDate(s) { var m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : null; }
+  function mWhen(d) { return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+  function meetingTasks() {
+    // Meetings that reached the list another way (e.g. Claude's inbox) still show here.
+    return state.items.filter(function (i) { return !i.done && (/^meeting\b/i.test(i.task || '') || /^meeting$/i.test(i.category || '')); });
+  }
+  function renderMeetings() {
+    var t0 = today(), now = Date.now();
+    var up = state.meet.list.filter(function (m) { return m.status !== 'Cancelled' && !m.past; });
+    var seenTasks = {};
+    up.forEach(function (m) { seenTasks[String(m.client).toLowerCase() + '|' + String(m.start).slice(0, 10)] = 1; });
+    var extra = meetingTasks().filter(function (i) { var d = parseDue(i.due); return !d || d >= t0; })
+      .filter(function (i) { var d = parseDue(i.due); var k = String(i.project).toLowerCase() + '|' + (d ? d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) : ''); return !seenTasks[k]; });
+    $('summary').textContent = up.length + extra.length + ' upcoming meeting' + (up.length + extra.length === 1 ? '' : 's');
+    var html = '<button type="button" class="btn block primary" id="mNew">&#128197; Schedule a meeting</button>';
+    var rows = up.map(function (m) { return { d: mDate(m.start), m: m }; }).concat(extra.map(function (i) { return { d: parseDue(i.due), it: i }; }))
+      .sort(function (a, b) { return (a.d || 0) - (b.d || 0); });
+    if (!rows.length) html += '<p class="empty">No upcoming meetings yet.</p>';
+    var groups = [['Today', function (d) { return d && d.toDateString() === new Date().toDateString(); }],
+                  ['This week', function (d) { return d && d.toDateString() !== new Date().toDateString() && d - now < 7 * 864e5; }],
+                  ['Later', function (d) { return !d || d - now >= 7 * 864e5; }]];
+    groups.forEach(function (g) {
+      var list = rows.filter(function (r) { return g[1](r.d); }); if (!list.length) return;
+      html += '<h3 class="group-h">' + g[0] + '</h3>' + list.map(function (r) {
+        if (r.it) return '<div class="item meet"><div class="body"><p class="t">' + esc(r.it.task) + '</p><div class="meta"><span class="tag proj">' + esc(r.it.project || '') + '</span>' +
+          (r.d ? '<span class="tag due">' + esc(fmtDue(r.d).text) + '</span>' : '') + (safeUrl(r.it.link) ? ' <a class="link" href="' + esc(r.it.link) + '" target="_blank" rel="noopener">Join</a>' : '') + '</div></div></div>';
+        var m = r.m;
+        return '<div class="item meet"><div class="body"><p class="t">' + esc(mWhen(r.d)) + ' — ' + esc(m.title || 'Meeting') + '</p><div class="meta">' +
+          '<span class="tag proj">' + esc(m.client) + '</span><span class="tag">' + (m.platform === 'meet' ? 'Google Meet' : 'Teams') + ' · ' + esc(m.minutes) + ' min</span>' +
+          (m.sent ? '<span class="tag">Invite sent ' + esc(m.sent) + '</span>' : '') +
+          (safeUrl(m.link) ? ' <a class="link" href="' + esc(m.link) + '" target="_blank" rel="noopener">Join</a>' : '') +
+          ' <button type="button" class="link mcancel" data-mid="' + esc(m.id) + '">Cancel</button></div></div></div>';
+      }).join('');
+    });
+    var past = state.meet.list.filter(function (m) { return m.past || m.status === 'Cancelled'; }).slice(-10).reverse();
+    if (past.length) html += '<details class="group"><summary>Past and cancelled (' + past.length + ')</summary>' + past.map(function (m) {
+      var d = mDate(m.start); return '<div class="item done"><div class="body"><p class="t">' + esc(d ? mWhen(d) : m.start) + ' — ' + esc(m.title) + '</p><div class="meta"><span class="tag proj">' + esc(m.client) + '</span>' + (m.status === 'Cancelled' ? '<span class="tag">Cancelled</span>' : '') + '</div></div></div>';
+    }).join('') + '</details>';
+    $('list').innerHTML = html;
+  }
+  $('list').addEventListener('click', function (ev) {
+    if (state.tab !== 'meetings') return;
+    if (ev.target.closest('#mNew')) { openMeetForm({}); return; }
+    var c = ev.target.closest('.mcancel'); if (!c) return;
+    var id = c.getAttribute('data-mid');
+    if (c.getAttribute('data-sure') !== '1') { c.setAttribute('data-sure', '1'); c.textContent = 'Tap again to cancel and email the client'; return; }
+    c.textContent = 'Cancelling…';
+    call({ action: 'meetingCancel', id: id }).then(function () { toast('Meeting cancelled; client notified'); loadMeetings(true); }, function (err) { toast(err.message); });
+  });
+  function savedClient(name) {
+    var n = String(name || '').trim().toLowerCase();
+    for (var i = 0; i < state.meet.clients.length; i++) if (String(state.meet.clients[i].client).toLowerCase() === n) return state.meet.clients[i];
+    return null;
+  }
+  function mPlat() { var r = document.querySelector('input[name="mPlat"]:checked'); return r ? r.value : 'teams'; }
+  function mSync() { $('mTeamsRow').hidden = mPlat() !== 'teams'; mArm(false); }
+  function mArm(on) { state.meetArmed = on; $('mSend').textContent = on ? 'Send invite now' : 'Review'; if (!on) $('mMsg').textContent = ''; }
+  function openMeetForm(pre) {
+    if (!state.meet.at) loadMeetings(true);
+    var names = {}; state.items.forEach(function (i) { if (i.project) names[i.project] = 1; }); state.meet.clients.forEach(function (c) { names[c.client] = 1; });
+    $('mClients').innerHTML = Object.keys(names).sort().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+    $('mClient').value = pre.client || ''; $('mTitle').value = pre.title || ''; $('mNotes').value = '';
+    $('mDate').value = ''; $('mTime').value = '';
+    fillFromClient();
+    mSync(); $('msheet').hidden = false; setTimeout(function () { (pre.client ? $('mDate') : $('mClient')).focus(); }, 50);
+  }
+  function fillFromClient() {
+    var c = savedClient($('mClient').value);
+    $('mEmails').value = c && c.emails ? c.emails : '';
+    $('mTeams').value = c && c.teams ? c.teams : '';
+    if (c && c.business) $('mBiz').value = c.business;
+  }
+  $('mClient').addEventListener('change', function () { fillFromClient(); mArm(false); });
+  ['mEmails', 'mDate', 'mTime', 'mLen', 'mBiz', 'mTeams', 'mTitle', 'mNotes'].forEach(function (id) { $(id).addEventListener('input', function () { mArm(false); }); });
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="mPlat"]'), function (r) { r.addEventListener('change', mSync); });
+  $('mCancel').addEventListener('click', function () { $('msheet').hidden = true; });
+  $('msheet').addEventListener('click', function (ev) { if (ev.target === $('msheet')) $('msheet').hidden = true; });
+  $('meetForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (!navigator.onLine) { $('mMsg').textContent = 'You are offline. Sending an invite needs the internet.'; return; }
+    var start = $('mDate').value + 'T' + $('mTime').value;
+    var d = mDate(start); if (!d) { $('mMsg').textContent = 'Pick the date and time.'; return; }
+    var plat = mPlat();
+    var p = { action: 'meetingSchedule', client: $('mClient').value.trim(), emails: $('mEmails').value, start: start,
+              minutes: Number($('mLen').value), platform: plat, link: plat === 'teams' ? $('mTeams').value.trim() : '',
+              business: $('mBiz').value, title: $('mTitle').value.trim(), notes: $('mNotes').value.trim() };
+    if (!state.meetArmed) {
+      mArm(true); $('mMsg').textContent = 'Send to ' + p.emails + ' for ' + mWhen(d) + ' (' + p.minutes + ' min, ' + (plat === 'meet' ? 'Google Meet' : 'Teams') + ')? Tap "Send invite now".';
+      return;
+    }
+    $('mSend').disabled = true; $('mMsg').textContent = 'Sending…';
+    call(p).then(function (res) {
+      $('mSend').disabled = false; mArm(false); $('msheet').hidden = true;
+      toast('Invite sent to ' + (res.sentTo || []).join(', ') + ' · ' + res.when);
+      loadMeetings(true); load();
+    }, function (err) {
+      $('mSend').disabled = false; mArm(false);
+      $('mMsg').textContent = err.message;
+      if (err.res && err.res.needTeamsLink) $('mTeams').focus();
+    });
   });
 
   /* ---------- toast ---------- */
