@@ -75,6 +75,7 @@
     <button data-tab="new"><span>&#10024;</span>New</button>
     <button data-tab="done"><span>&#10003;</span>Done</button>
     <button data-tab="videos"><span>&#127909;</span>Videos</button>
+    <button data-tab="meetings"><span>&#128197;</span>Meetings</button>
   </nav>
 </section>
 
@@ -120,6 +121,40 @@
     <button type="button" id="vaRefresh" class="btn block">Sync now (Drive + YouTube)</button>
     <button type="button" id="vaClose" class="btn block">Just looking — close</button>
   </div>
+</div>
+
+<!-- Schedule a meeting -->
+<div id="msheet" class="sheet" hidden>
+  <form id="meetForm" class="sheet-card" autocomplete="off">
+    <h2>Schedule a meeting</h2>
+    <p class="muted small">Use the day and time you already agreed on. One tap sends the client a branded invite with the meeting link and a calendar file, puts it on your Google Calendar, and adds it to Upcoming.</p>
+    <label>Client<input id="mClient" list="mClients" required></label>
+    <datalist id="mClients"></datalist>
+    <label>Client email(s)<input id="mEmails" type="text" inputmode="email" placeholder="name@example.com, second@example.com" required></label>
+    <div class="row2">
+      <label>Date<input id="mDate" type="date" required></label>
+      <label>Time<input id="mTime" type="time" step="300" required></label>
+    </div>
+    <div class="row2">
+      <label>Length<select id="mLen"><option>15</option><option>20</option><option selected>30</option><option>45</option><option>60</option><option>90</option></select></label>
+      <label>Business<select id="mBiz">
+        <option value="tax">Tax (Crisp Clean)</option><option value="merch">Merch (Crisp Clean Merch)</option>
+        <option value="homecare">Home care (Crisp Cares)</option><option value="cmcc">CMCC Training</option><option value="other">Other</option>
+      </select></label>
+    </div>
+    <fieldset class="mplat"><legend>Meet on</legend>
+      <label class="check"><input type="radio" name="mPlat" value="teams" checked> Microsoft Teams (first choice)</label>
+      <label class="check"><input type="radio" name="mPlat" value="meet"> Google Meet (link made for you)</label>
+    </fieldset>
+    <label id="mTeamsRow">Client's Teams link<input id="mTeams" type="url" placeholder="https://teams.microsoft.com/…"></label>
+    <label>Title<input id="mTitle" placeholder="e.g. Tax plan check-in"></label>
+    <label>What we'll cover (optional)<textarea id="mNotes" rows="3"></textarea></label>
+    <p id="mMsg" class="msg" role="alert"></p>
+    <div class="sheet-actions">
+      <button type="button" id="mCancel" class="btn">Cancel</button>
+      <button type="submit" id="mSend" class="btn primary">Review</button>
+    </div>
+  </form>
 </div>
 
 <!-- Menu -->
